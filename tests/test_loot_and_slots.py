@@ -84,17 +84,14 @@ class SlotTests(unittest.TestCase):
         self.manager=PlantingManager(yaml.safe_load((ROOT/'strategy/last_stand.yaml').read_text()),self.ref)
 
     def ten_slots(self):
-        frame=self.frame.copy()
-        frame[:87,558:611]=self.frame[:87,505:558]
-        frame[:87,538:591]=self.frame[:87,485:538]
-        return frame
+        return cv2.imread(str(ROOT/'assets/test_seed_tray_ten.png'))
 
-    def fill_nine(self,frame):
+    def fill_nine(self,frame,count=9):
         for i in range(9):
-            rx=90+52*i; sx=77+53*i
+            rx=90+52*i; sx=77+(52 if count==9 else 51)*i
             frame[13:57,sx+7:sx+42]=self.ref[13:57,rx+7:rx+42]
 
-    def test_detect_recorded_nine_and_synthetic_ten(self):
+    def test_detect_recorded_nine_and_ten(self):
         self.assertEqual(self.manager.slot_count(self.frame),9)
         self.assertEqual(self.manager.slot_count(self.ten_slots()),10)
 
@@ -104,7 +101,7 @@ class SlotTests(unittest.TestCase):
         self.assertEqual(self.manager.selection(frame)[0],'select')
 
     def test_background_outside_tray_does_not_affect_capacity(self):
-        for count,frame,edge in [(9,self.frame.copy(),558),(10,self.ten_slots(),611)]:
+        for count,frame,edge in [(9,self.frame.copy(),558),(10,self.ten_slots(),599)]:
             frame[:87,edge:]=0
             self.assertEqual(self.manager.slot_count(frame),count)
             frame[:87,edge:]=255
@@ -115,15 +112,37 @@ class SlotTests(unittest.TestCase):
         self.assertEqual(self.manager.selection(self.frame),('done',None))
 
     def test_tenth_wallnut_required_then_done(self):
-        frame=self.ten_slots(); self.fill_nine(frame)
+        frame=self.ten_slots(); self.fill_nine(frame,10)
         kind,point=self.manager.selection(frame)
         self.assertEqual(kind,'select'); self.assertTrue(185<point[0]<230 and 130<point[1]<180,point)
-        sx=77+53*9
+        sx=77+51*9
         frame[13:57,sx+7:sx+42]=self.manager.catalogue[134:178,188:223]
         self.assertEqual(self.manager.selection(frame),('done',None))
         self.manager.build()
         self.assertNotIn('wall_nut',[p for _,_,p in self.manager.queue])
         self.assertEqual(len(SEEDS),9)
+
+    def test_every_selection_step_on_recorded_trays(self):
+        for count,frame in ((9,self.frame.copy()),(10,self.ten_slots())):
+            plants=SEEDS+(['wall_nut'] if count==10 else [])
+            for i,plant in enumerate(plants):
+                kind,point=self.manager.selection(frame)
+                self.assertEqual(kind,'select',(count,i,kind))
+                rx=90+52*i
+                tpl=(self.manager.catalogue[134:178,188:223] if plant=='wall_nut'
+                     else self.ref[13:57,rx+7:rx+42])
+                x,y=point
+                crop=frame[round(y-22):round(y+22),int(x-17.5):int(x+17.5)]
+                self.assertGreater(float(cv2.matchTemplate(crop,tpl,cv2.TM_CCOEFF_NORMED).max()),.68)
+                sx=77+(52 if count==9 else 51)*i
+                frame[13:57,sx+7:sx+42]=tpl
+            self.assertEqual(self.manager.selection(frame),('done',None))
+
+    def test_extrapolated_ten_slot_width_is_rejected(self):
+        frame=self.frame.copy()
+        frame[:87,558:611]=self.frame[:87,505:558]
+        frame[:87,538:591]=self.frame[:87,485:538]
+        with self.assertRaises(RuntimeError): self.manager.slot_count(frame)
 
     def test_unknown_tray_fails_without_guessing(self):
         with self.assertRaises(RuntimeError): self.manager.slot_count(np.zeros_like(self.frame))

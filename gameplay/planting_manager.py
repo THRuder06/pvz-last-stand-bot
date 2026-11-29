@@ -11,8 +11,8 @@ class PlantingManager:
         self.catalogue=cv2.imread(str(Path(__file__).resolve().parents[1]/'assets/seed_catalogue.png'))
 
     def slot_count(self,frame):
-        # The tray's bottom-right corner moves 53 pixels for each extra slot.
-        # Its bottom border remains visible even when all cards are selected.
+        # Measured GOTY chooser borders: 558 for nine slots, 599 for ten.
+        # Ten-slot cards are packed more tightly; do not extrapolate width.
         # Keep both samples INSIDE the frame: the old rounded-corner sample
         # included background zombies, whose lineup changes each level.
         edges=[];confidence=[]
@@ -22,8 +22,9 @@ class PlantingManager:
             _,score,_,point=cv2.minMaxLoc(scores)
             edges.append(390+point[0]+558-x0);confidence.append(score)
         edge=edges[0];score=min(confidence)
-        count=round((edge-81)/53)
-        if score<.90 or abs(edges[0]-edges[1])>2 or count not in (9,10) or abs(edge-(81+53*count))>5:
+        borders={9:558,10:599}
+        count=min(borders,key=lambda n:abs(edge-borders[n]))
+        if score<.90 or abs(edges[0]-edges[1])>2 or abs(edge-borders[count])>2:
             raise RuntimeError(f'Cannot verify 9 or 10 seed slots (edge={edge}, score={score:.2f})')
         self.capacity=count
         return count
@@ -39,10 +40,10 @@ class PlantingManager:
         plants=SEEDS+(['wall_nut'] if count==10 else [])
         for i,plant in enumerate(plants):
             rx=90+52*i
-            sx=77+53*i
+            sx=77+(52 if count==9 else 51)*i
             tpl=(self.catalogue[134:178,188:223] if plant=='wall_nut'
                  else self.reference[13:57,rx+7:rx+42])
-            slot=frame[5:65,sx:sx+53]
+            slot=frame[5:65,sx:sx+(52 if count==9 else 51)]
             if float(cv2.matchTemplate(slot,tpl,cv2.TM_CCOEFF_NORMED).max())>.72:
                 continue
             # An occupied unexpected slot must be cleared, never silently accepted.
