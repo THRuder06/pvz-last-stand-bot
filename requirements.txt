@@ -1,0 +1,6 @@
+numpy>=2.0,<3
+opencv-python>=4.10,<6
+mss>=10,<11
+PyYAML>=6,<7
+PyAutoGUI==0.9.54
+rapidocr_onnxruntime==1.4.4

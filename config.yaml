@@ -1,0 +1,9 @@
+window_title: Plants vs. Zombies
+capture_fps: 4
+scene_threshold: 0.55
+reference: assets/reference_board.png
+calibration: calibration.json
+strategy: strategy/last_stand.yaml
+restart:
+  new_game_clicks: 2
+  verify_between_clicks: true
