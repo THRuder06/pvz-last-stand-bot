@@ -1,6 +1,6 @@
-# Plants vs. Zombies — Last Stand Bot
+# Plants vs Zombies - Last Stand Bot(фарм монет)
 
-Бот для оригинальной Plants vs. Zombies на Windows. Управляет мышью и распознаёт изображение окна через OpenCV и OCR. Не читает память процесса и не изменяет файлы игры.
+Бот для оригинальной Plants vs Zombies Game Of The Year(Steam). Управляет мышью и распознаёт изображение окна через OpenCV и OCR. Не читает память процесса и не изменяет файлы игры.
 
 ## Возможности
 
