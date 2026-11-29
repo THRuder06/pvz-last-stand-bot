@@ -42,6 +42,19 @@ class Vision:
                 t=cv2.resize(original,None,fx=scale,fy=scale)
                 self.pumpkin_templates[name].append((t[:,:,:3],(t[:,:,3]>220).astype(np.uint8)*255))
 
+    def read_preparation(self,frame):
+        """Read only the budget while the preparation screen is verified."""
+        if not self.preparation_visible(frame): return self.read(frame,False)
+        crop=cv2.copyMakeBorder(frame[62:81,18:82],4,4,4,4,cv2.BORDER_REPLICATE)
+        result,_=self.ocr(crop,use_det=False,use_cls=False)
+        sun=None
+        if result and len(result)==1:
+            text,confidence=result[0]
+            if confidence>=.65 and re.fullmatch(r'\d+',text):
+                value=int(text)
+                if value<=6000 and value%25==0: sun=value
+        return dict(state='intermission',sun=sun,words=[],loot=[])
+
     def read(self,frame,scan_loot=True):
         frame=cv2.resize(frame,(800,600))
         # The game never rotates text. Automatic 180-degree classification can

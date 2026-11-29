@@ -101,4 +101,14 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(self.vision.preparation_visible(self.image('test_sun_2300.png')))
         self.assertFalse(self.vision.preparation_visible(self.image('test_active_board.png')))
 
+    def test_preparation_reads_real_budget_with_crop_only(self):
+        obs=self.vision.read_preparation(self.image('test_sun_2300.png'))
+        self.assertEqual(obs['state'],'intermission')
+        self.assertEqual(obs['sun'],2300)
+
+    def test_preparation_falls_back_when_board_is_active(self):
+        with patch.object(self.vision,'read',return_value={'state':'active'}) as read:
+            result=self.vision.read_preparation(self.image('test_active_board.png'))
+        self.assertEqual(result['state'],'active');read.assert_called_once()
+
 if __name__=='__main__': unittest.main()

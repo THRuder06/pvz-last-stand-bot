@@ -61,9 +61,10 @@ class PlantingManager:
         for c in cells:
             if c['base']: self.queue.append((c['row'],c['col'],c['base']))
         for plant in ['gloom_shroom','gold_magnet','marigold']:
-            for c in cells:
-                if c['plant']==plant:
-                    for p in self.strategy['planting_chains'][plant]:
+            # Finish each prerequisite layer before upgrading any cell.
+            for p in self.strategy['planting_chains'][plant]:
+                for c in cells:
+                    if c['plant']==plant:
                         self.queue.append((c['row'],c['col'],p))
         for c in cells:
             if c['protection']: self.queue.append((c['row'],c['col'],c['protection']))

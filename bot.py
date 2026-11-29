@@ -71,23 +71,54 @@ class Bot:
                 self.repairs.attempted(task);self.pending=(*task,before,time.monotonic())
 
     def fast_setup(self):
+        if self.setup and not self.planting.started and self.selection_submitted is None:
+            self.advance_selection()
+            return
         if not self.setup or not self.planting.started or self.selection_submitted is not None: return
         if not self.vision.preparation_visible(self.frame): return
         self.advance_setup()
 
+    def advance_selection(self,obs=None):
+        now=time.monotonic()
+        if not self.planting.chooser_visible(self.frame): return
+        if self.selection_submitted is not None:
+            if now-self.selection_submitted>12: raise RuntimeError('Seed selection did not transition to the board')
+            return
+        # Allow the card flight to settle, but do not wait for full-screen OCR.
+        if now-self.last_ui<.01: return
+        kind,point=self.planting.selection(self.frame)
+        signature=(kind,point)
+        if signature==getattr(self,'selection_pending',None) and now-self.last_ui<.8: return
+        if kind=='done':
+            if obs is None: return
+            point=self.vision.button(obs,'rock')
+            if point is None: raise RuntimeError('Seed selection complete but start button not recognized')
+        if self.selection_attempts>=35: raise RuntimeError('Seed selection retry limit reached')
+        self.status_notice=f'Выбирает растения: {self.planting.capacity} слотов'
+        self.notice_until=now+2
+        if kind=='done': self.click(point)
+        else: self.click(point,fast=True)
+        self.last_ui=time.monotonic(); self.selection_attempts+=1
+        self.selection_pending=signature
+        if kind=='done' and not self.dry: self.selection_submitted=self.last_ui
+
     def advance_setup(self,obs=None):
-        """Plant the fixed plan; use the sun counter only for the final audit."""
+        """Send the complete plan continuously, then audit the budget."""
         now=time.monotonic()
         if self.setup_pending:
-            r,c,p,before,stamp,patch=self.setup_pending
-            x,y=center(r,c)
-            change=float(cv2.absdiff(self.frame[max(85,y-40):min(595,y+35),x-35:x+35],patch).mean())
-            if change>2:
-                self.planting.queue.pop(0); self.setup_pending=None
-                self.expected_sun=before-self.strategy['costs'][p]
-                write_json(ROOT/'logs/setup-progress.json',dict(expected_sun=self.expected_sun,queue=self.planting.queue))
-            elif now-stamp>8: raise RuntimeError(f'No visible result of initial planting: {r},{c} {p}')
-            else: return
+            burst=self.setup_pending
+            if obs is None or obs.get('_captured',0)<self.setup_last_action+.25: return
+            spent=None if obs['sun'] is None else burst['before']-obs['sun']
+            total=sum(self.strategy['costs'][task[2]] for task in burst['items'])
+            if spent!=total:
+                if now-self.setup_last_action>8:
+                    raise RuntimeError(f'Continuous setup budget mismatch: spent={spent}, expected={total}; no automatic replay')
+                return
+            del self.planting.queue[:len(burst['items'])]
+            self.expected_sun=burst['before']-total
+            self.setup_pending=None
+            logging.info('SETUP BURST verified=%s sun=%s',len(burst['items']),self.expected_sun)
+            write_json(ROOT/'logs/setup-progress.json',dict(expected_sun=self.expected_sun,queue=self.planting.queue))
         if not self.planting.queue:
             if obs is None or obs.get('_captured',now)<self.setup_last_action: return
             if obs['sun'] is None:
@@ -98,23 +129,33 @@ class Bot:
             self.stats['setups_completed']+=not self.dry
             logging.info('Initial planting verified, 150 sun remaining')
             return
-        r,c,p=self.planting.queue[0]
-        if not self.vision.ready(self.frame,p): return
-        x,y=center(r,c); patch=self.frame[max(85,y-40):min(595,y+35),x-35:x+35].copy()
-        self.plant(r,c,p)
-        self.setup_last_action=time.monotonic()
-        if not self.dry: self.setup_pending=(r,c,p,self.expected_sun,now,patch)
+        # Send the entire remaining plan without OCR, cell checks or group waits.
+        # Input guards still run on every click; audit an interrupted prefix on resume.
+        self.status_notice=f'Непрерывная посадка: {len(self.planting.queue)} действий'
+        self.notice_until=now+3
+        if not self.dry:
+            self.controller.cancel(fast=True)
+            self.setup_pending=dict(before=self.expected_sun,items=[])
+        for task in self.planting.queue:
+            if not self.dry: self.setup_pending['items'].append(task)
+            try: self.plant(*task,fast=True)
+            finally: self.setup_last_action=time.monotonic()
 
-    def click(self,point):
+    def click(self,point,fast=False):
         if point is None: raise RuntimeError('Expected button was not recognized')
         logging.info('CLICK %s dry=%s',point,self.dry)
-        self.controller.click(*point); self.stats['actions']+=1
+        self.controller.click(*point,fast=fast); self.stats['actions']+=1
 
-    def plant(self,row,col,plant):
+    def plant(self,row,col,plant,fast=False):
         logging.info('PLANT %s at %s,%s',plant,row,col)
-        self.click((116+52*SEEDS.index(plant),40))
-        time.sleep(.1)
-        self.click(center(row,col))
+        if fast:
+            self.controller.click(116+52*SEEDS.index(plant),40,fast=True)
+            self.controller.click(*center(row,col),fast=True)
+            self.stats['actions']+=2
+        else:
+            self.click((116+52*SEEDS.index(plant),40))
+            time.sleep(.1)
+            self.click(center(row,col))
 
     def collect_loot(self,now):
         item=self.loot.next(now)
@@ -175,20 +216,7 @@ class Bot:
             write_json(ROOT/'logs/reward-pending.json',{'pending':False})
         if state=='seed_selection':
             self.setup=True
-            if not self.planting.chooser_visible(self.frame): return
-            if self.selection_submitted is not None:
-                if now-self.selection_submitted>12: raise RuntimeError('Seed selection did not transition to the board')
-                return
-            if now-self.last_ui<1: return
-            kind,point=self.planting.selection(self.frame)
-            self.status_notice=f'Выбирает растения: {self.planting.capacity} слотов'
-            self.notice_until=now+2
-            if kind=='done':
-                point=self.vision.button(obs,'rock')
-                if point is None: raise RuntimeError('Seed selection complete but start button not recognized')
-            if self.selection_attempts>=35: raise RuntimeError('Seed selection retry limit reached')
-            self.click(point); self.last_ui=now; self.selection_attempts+=1
-            if kind=='done' and not self.dry: self.selection_submitted=now
+            self.advance_selection(obs)
             return
         if self.setup and state=='intermission':
             self.selection_submitted=None
@@ -325,7 +353,11 @@ def main():
             if abs(window.width/window.height-4/3)>.02: raise RuntimeError('Recalibration required')
             bot.frame=cv2.resize(raw,(800,600))
             if future is None:
-                submitted=time.monotonic();future=pool.submit(bot.vision.read,bot.frame.copy(),not bot.setup)
+                submitted=time.monotonic()
+                if bot.setup and bot.planting.started:
+                    future=pool.submit(bot.vision.read_preparation,bot.frame.copy())
+                else:
+                    future=pool.submit(bot.vision.read,bot.frame.copy(),not bot.setup)
             if not future.done():
                 if cached:
                     try:

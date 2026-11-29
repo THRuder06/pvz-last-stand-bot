@@ -84,30 +84,6 @@ class NavigationTests(unittest.TestCase):
         b.planting.selection.assert_called_once()
         self.assertEqual(b.selection_submitted,100)
 
-    def test_confirmed_plant_immediately_advances_to_next(self):
-        b=self.make_bot();b.dry=False;b.setup=True;b.expected_sun=1000
-        b.frame=np.full((600,800,3),5,np.uint8)
-        b.setup_pending=(3,1,'lily_pad',1000,99,np.zeros((75,70,3),np.uint8))
-        b.planting.started=True;b.planting.queue=[(3,1,'lily_pad'),(3,2,'lily_pad')]
-        b.strategy={'costs':{'lily_pad':25}};b.plant=Mock()
-        obs=dict(state='intermission',words=[],sun=975,loot=[])
-        with patch('bot.time.monotonic',return_value=100),patch('bot.write_json'):
-            b.tick(obs)
-        b.plant.assert_called_once_with(3,2,'lily_pad')
-        self.assertEqual(b.expected_sun,975)
-        self.assertEqual(b.setup_pending[:4],(3,2,'lily_pad',975))
-
-    def test_unconfirmed_plant_still_waits(self):
-        b=self.make_bot();b.dry=False;b.setup=True;b.expected_sun=1000
-        b.frame=np.zeros((600,800,3),np.uint8)
-        b.setup_pending=(3,1,'lily_pad',1000,99,np.zeros((75,70,3),np.uint8))
-        b.planting.started=True;b.planting.queue=[(3,1,'lily_pad'),(3,2,'lily_pad')]
-        b.strategy={'costs':{'lily_pad':25}};b.plant=Mock()
-        with patch('bot.time.monotonic',return_value=100):
-            b.tick(dict(state='intermission',words=[],sun=1000,loot=[]))
-        b.plant.assert_not_called()
-        self.assertEqual(len(b.planting.queue),2)
-
     def test_final_budget_blocks_incomplete_layout(self):
         for sun in (150,200):
             b=self.make_bot();b.dry=False;b.setup=True;b.setup_pending=None;b.setup_last_action=99
@@ -119,3 +95,21 @@ class NavigationTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(RuntimeError,'Final setup budget mismatch'):b.tick(obs)
             b.click.assert_not_called()
+
+    def test_fast_selection_does_not_wait_for_ocr_or_one_second(self):
+        b=self.make_bot();b.last_ui=99.98
+        with patch('bot.time.monotonic',return_value=100):b.advance_selection()
+        b.click.assert_called_once_with((43.5,288),fast=True)
+
+    def test_same_unsettled_card_is_not_clicked_twice(self):
+        b=self.make_bot();b.last_ui=99.6;b.selection_pending=('select',(43.5,288))
+        with patch('bot.time.monotonic',return_value=100):b.advance_selection()
+        b.click.assert_not_called()
+        with patch('bot.time.monotonic',return_value=100.5):b.advance_selection()
+        b.click.assert_called_once()
+
+    def test_fast_selection_requires_current_chooser_and_never_starts_blindly(self):
+        b=self.make_bot();b.planting.chooser_visible.return_value=False
+        b.advance_selection();b.click.assert_not_called()
+        b.planting.chooser_visible.return_value=True;b.planting.selection.return_value=('done',None)
+        b.advance_selection();b.click.assert_not_called()
