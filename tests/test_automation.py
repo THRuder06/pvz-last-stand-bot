@@ -64,7 +64,7 @@ class AutomationTests(unittest.TestCase):
         m=Mock(); m.current.return_value.foreground=False
         c=Controller(m,False)
         with patch('core.controller.pg.click') as click:
-            with self.assertRaises(RuntimeError): c.click(100,100)
+            with self.assertRaises(InterruptedError): c.click(100,100)
             click.assert_not_called()
     def test_second_instance_rejected(self):
         lock=SingleInstance('Local\\PvZLastStandImageBotTest')

@@ -171,7 +171,7 @@ class BonusFlowTests(unittest.TestCase):
         self.observe(100,items=[self.item])
         self.bot.repairs.next.return_value=(6,5,'pumpkin')
         self.observe(101,items=[self.item])
-        self.bot.plant.assert_called_once_with(6,5,'pumpkin')
+        self.bot.plant.assert_called_once_with(6,5,'pumpkin',fast=True)
         self.bot.vision.loot.verify.assert_not_called()
         self.bot.click.assert_not_called()
 

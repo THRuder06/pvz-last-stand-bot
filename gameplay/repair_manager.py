@@ -1,4 +1,5 @@
 import time
+import logging
 
 TARGETS=[(2,8,'garlic'),(2,9,'garlic'),(5,8,'garlic'),(5,9,'garlic'),
          (1,5,'pumpkin'),(6,5,'pumpkin')]
@@ -6,7 +7,7 @@ TARGETS=[(2,8,'garlic'),(2,9,'garlic'),(5,8,'garlic'),(5,9,'garlic'),
 class RepairManager:
     def __init__(self):
         self.missing={}; self.attempts={}; self.last={}; self.uncertain={}; self.probes={}; self.statuses={}
-        self.severe={}; self.last_health_check=0
+        self.severe={}; self.last_health_check=0; self.last_diagnostic=0
 
     def next(self,frame,vision,sun):
         for r,c,p in TARGETS:
@@ -24,9 +25,14 @@ class RepairManager:
                 severe=vision.severe_pumpkin(frame,r,c)
                 self.severe[key]=self.severe.get(key,0)+1 if severe else 0
         reserve=max(100,50*sum(self.missing.get(k,0)>=4 for k in TARGETS if k[2]=='garlic'))
-        if sun is not None and sun>=125+reserve and vision.ready(frame,'pumpkin'):
+        ready=vision.ready(frame,'pumpkin')
+        if any(n>=2 for n in self.severe.values()) and now-self.last_diagnostic>=5:
+            self.last_diagnostic=now
+            logging.info('PUMPKIN damage3=%s sun=%s required=%s ready=%s',
+                         [k[:2] for k,n in self.severe.items() if n>=2],sun,125+reserve,ready)
+        if sun is not None and sun>=125+reserve and ready:
             for key,n in self.severe.items():
-                if n>=2 and now-self.last.get(key,0)>30:
+                if n>=2 and now-self.last.get(key,0)>2:
                     return key
         ordered=sorted(TARGETS,key=lambda k:(self.missing.get(k,0)<4,self.last.get(k,0)))
         for key in ordered:

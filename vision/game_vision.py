@@ -34,8 +34,17 @@ class Vision:
         self.ref=cv2.resize(self.ref,(800,600))
         self.menu=cv2.resize(cv2.imread(str(ROOT/'assets/reference_menu.png')),(800,600))
         self.loot=LootDetector()
+        original=cv2.imread(str(ROOT/'assets/sun_disc.png'),cv2.IMREAD_UNCHANGED)
+        if original is None: raise RuntimeError('Required sun_disc.png missing')
+        self.sun_templates=[]
+        for scale in (.7,.85,1.,1.15,1.3):
+            tpl=cv2.resize(original,None,fx=scale,fy=scale)
+            self.sun_templates.append((tpl[:,:,:3],(tpl[:,:,3]>240).astype(np.uint8)*255))
+        self.sun_coarse=[(cv2.resize(t,None,fx=.5,fy=.5),
+                          cv2.resize(m,None,fx=.5,fy=.5,interpolation=cv2.INTER_NEAREST))
+                         for t,m in self.sun_templates]
         self.pumpkin_templates={}
-        for name in ('healthy','damage3'):
+        for name in ('healthy','damage1','damage2','damage3'):
             original=cv2.imread(str(ROOT/f'assets/pumpkin_{name}.png'),-1)
             self.pumpkin_templates[name]=[]
             for scale in (.73,.76,.79,.82):
@@ -146,10 +155,22 @@ class Vision:
     def severe_pumpkin(self,frame,row,col):
         x,y=center(row,col)
         roi=frame[y-35:min(600,y+45),x-55:x+55]
-        scores={}
-        for name,templates in self.pumpkin_templates.items():
-            scores[name]=min(float(np.nanmin(cv2.matchTemplate(roi,t,cv2.TM_SQDIFF_NORMED,mask=m))) for t,m in templates)
-        return scores['damage3']<.09 and scores['healthy']-scores['damage3']>.025
+        # Ignore the bottom text and, in a second view, the right side where
+        # biting zombies overlap. Earlier damage stages remain explicit negatives.
+        for visible in ('full','left'):
+            scores={}
+            for name,templates in self.pumpkin_templates.items():
+                matches=[]
+                for t,alpha in templates:
+                    mask=alpha.copy()
+                    mask[int(mask.shape[0]*.72):]=0
+                    if visible=='left': mask[:,int(mask.shape[1]*.6):]=0
+                    result=cv2.matchTemplate(roi,t,cv2.TM_SQDIFF_NORMED,mask=mask)
+                    matches.append(float(np.nanmin(result)))
+                scores[name]=min(matches)
+            if scores['damage3']<.09 and min(scores[n] for n in ('healthy','damage1','damage2'))-scores['damage3']>.025:
+                return True
+        return False
 
     def threat_near(self,frame,row,col):
         x,y=center(row,col)
@@ -172,18 +193,22 @@ class Vision:
 
     def suns(self,frame):
         """Match sun's central disc using the installed game's sprite and alpha mask."""
-        original=cv2.imread(str(ROOT/'assets/sun_disc.png'),cv2.IMREAD_UNCHANGED)
-        if original is None: raise RuntimeError('Required sun_disc.png missing')
-        roi=frame[90:565,25:780]; hits=[]
-        for scale in (.7,.85,1.,1.15,1.3):
-            tpl=cv2.resize(original,None,fx=scale,fy=scale)
-            mask=(tpl[:,:,3]>240).astype(np.uint8)*255
-            scores=cv2.matchTemplate(roi,tpl[:,:,:3],cv2.TM_SQDIFF_NORMED,mask=mask)
+        roi=frame[90:590,25:780]; small=cv2.resize(roi,None,fx=.5,fy=.5)
+        hits=[]
+        for (tpl,mask),(coarse,coarse_mask) in zip(self.sun_templates,self.sun_coarse):
+            scores=cv2.matchTemplate(small,coarse,cv2.TM_SQDIFF_NORMED,mask=coarse_mask)
             scores=np.nan_to_num(scores,nan=1,posinf=1,neginf=1)
-            for _ in range(12):
-                v,_,p,_=cv2.minMaxLoc(scores)
-                if v>.025: break
-                x,y=p; point=(x+25+tpl.shape[1]//2,y+90+tpl.shape[0]//2)
-                if all((point[0]-a)**2+(point[1]-b)**2>900 for a,b in hits): hits.append(point)
-                scores[max(0,y-30):y+30,max(0,x-30):x+30]=1
+            for _ in range(24):
+                value,_,point,_=cv2.minMaxLoc(scores)
+                if value>.08: break
+                x,y=point; h,w=tpl.shape[:2]
+                left=max(0,2*x-4);top=max(0,2*y-4)
+                patch=roi[top:min(roi.shape[0],2*y+h+5),left:min(roi.shape[1],2*x+w+5)]
+                if patch.shape[0]>=h and patch.shape[1]>=w:
+                    refined=cv2.matchTemplate(patch,tpl,cv2.TM_SQDIFF_NORMED,mask=mask)
+                    v,_,p,_=cv2.minMaxLoc(np.nan_to_num(refined,nan=1,posinf=1,neginf=1))
+                    if v<.025:
+                        hit=(25+left+p[0]+w//2,90+top+p[1]+h//2)
+                        if all((hit[0]-a)**2+(hit[1]-b)**2>900 for a,b in hits):hits.append(hit)
+                scores[max(0,y-15):y+16,max(0,x-15):x+16]=1
         return hits

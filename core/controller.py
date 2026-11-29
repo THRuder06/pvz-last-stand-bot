@@ -14,7 +14,7 @@ class Controller:
 
     def click(self, x, y, button='left', fast=False):
         w = self.manager.current()
-        if not w.foreground or w.minimized: raise RuntimeError('Input paused: game not active')
+        if not w.foreground or w.minimized: raise InterruptedError('Input paused: game not active')
         px,py = w.screen_point(round(x*w.width/800),round(y*w.height/600))
         if not pg.onScreen(px,py): raise RuntimeError('Input target outside physical screen')
         if u.GetAsyncKeyState(0x78)&0x8000: raise KeyboardInterrupt('F9')

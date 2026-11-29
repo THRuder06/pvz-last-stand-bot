@@ -62,15 +62,16 @@ class Bot:
         return self.vision.read(self.frame)
 
     def fast_repair(self,obs):
-        if self.setup or self.pending or self.setup_pending or self.sun_pending: return
-        if obs['state']!='active' or time.monotonic()-obs.get('_captured',0)>2.5: return
+        if self.setup or self.pending or self.setup_pending: return
+        if obs['state'] not in ('active','intermission') or time.monotonic()-obs.get('_captured',0)>2.5: return
         if self.vision.overlay_blocks_board(self.frame):
             self.repairs.clear_evidence(); return
         task=self.repairs.next(self.frame,self.vision,obs['sun'])
         if task:
-            before=obs['sun'];self.plant(*task)
+            before=obs['sun'];self.sun_pending=None;self.plant(*task,fast=True)
             if not self.dry:
                 self.repairs.attempted(task);self.pending=(*task,before,time.monotonic())
+        else: self.collect_suns(obs,time.monotonic())
 
     def fast_setup(self):
         if self.setup and not self.planting.started and self.selection_submitted is None:
@@ -159,6 +160,20 @@ class Bot:
             time.sleep(.1)
             self.click(center(row,col))
 
+    def collect_suns(self,obs,now):
+        raw=self.vision.suns(self.frame)
+        suns=[p for p in raw if all((p[0]-q[0])**2+(p[1]-q[1])**2>900 or now-t>.8
+                                   for q,t in self.sun_recent.items())]
+        if suns: self.controller.cancel(fast=True)
+        for point in suns[:8]:
+            self.click(point,fast=True)
+            self.stats['sun_clicks']+=not self.dry
+            if not self.dry:
+                if self.sun_pending is None:self.sun_pending=(point,obs['sun'],now)
+                self.sun_recent[point]=now
+        self.sun_recent={q:t for q,t in self.sun_recent.items() if now-t<3}
+        return raw
+
     def collect_loot(self,now):
         item=self.loot.next(now)
         if not item: return False
@@ -206,7 +221,7 @@ class Bot:
                 self.stats['sun_amount_verified']+=obs['sun']-before
                 self.sun_pending=None
             elif now-stamp>2: self.sun_pending=None
-            else: return
+            # Confirmation is accounting only: never block repairs or more suns.
         if self.resume_setup and state=='intermission' and obs['sun'] is not None:
             self.planting.build(); remaining=5000
             while self.planting.queue and remaining>obs['sun']:
@@ -243,20 +258,14 @@ class Bot:
             if self.vision.overlay_blocks_board(self.frame): return
             task=self.repairs.next(self.frame,self.vision,obs['sun'])
             if task:
-                self.plant(*task)
+                self.sun_pending=None
+                self.plant(*task,fast=True)
                 if not self.dry:
                     self.repairs.attempted(task); self.pending=(*task,obs['sun'],now)
                 return
             if self.collect_loot(now): return
-            raw_suns=self.vision.suns(self.frame)
-            suns=[p for p in raw_suns
-                  if all((p[0]-q[0])**2+(p[1]-q[1])**2>900 or now-t>3 for q,t in self.sun_recent.items())]
-            if suns:
-                self.click(suns[0]); self.stats['sun_clicks']+=not self.dry
-                if not self.dry:
-                    self.sun_pending=(suns[0],obs['sun'],now); self.sun_recent[suns[0]]=now
-                    self.sun_recent={q:t for q,t in self.sun_recent.items() if now-t<10}
-                return
+            raw_suns=self.collect_suns(obs,now)
+            if raw_suns: return
             if state=='intermission' and self.same>=6:
                 if raw_suns or visible_loot: return
                 # Do not start if a critical cell is absent or occluded.
@@ -368,7 +377,7 @@ def main():
                     except InterruptedError:
                         running=False; bot.repairs.clear_evidence(); keys.previous[0x77]=True
                         status.update('paused','F8 — продолжить. Игра сама не ставится на паузу.',window)
-                time.sleep(.08);continue
+                time.sleep(.02);continue
             obs=future.result();obs['_captured']=submitted;cached=obs;future=None
             detail=stage_text(obs,bot.setup,len(bot.planting.queue))
             status.update('running',bot.status_notice if time.monotonic()<bot.notice_until else detail,window)
