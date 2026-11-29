@@ -1,5 +1,6 @@
 """Guarded image-driven Last Stand automation. F8 pause, F9 stop."""
 import argparse
+import sys
 import json
 import logging
 from pathlib import Path
@@ -18,7 +19,8 @@ from gameplay.planting_manager import PlantingManager
 from gameplay.loot_manager import LootManager
 from main import save_image,write_json
 
-ROOT=Path(__file__).resolve().parent
+RESOURCE_ROOT=Path(__file__).resolve().parent
+ROOT=Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else RESOURCE_ROOT
 
 class Bot:
     def __init__(self,dry=True):
@@ -29,7 +31,7 @@ class Bot:
         self.garden_full=False
         self.stats=dict(completed=0,failed=0,repairs=0,restarts=0,sun_clicks=0,errors=[],actions=0)
         self.frame=None; self.pending=None; self.last_ui=0; self.same=0; self.previous=None
-        self.strategy=yaml.safe_load((ROOT/'strategy/last_stand.yaml').read_text())
+        self.strategy=yaml.safe_load((RESOURCE_ROOT/'strategy/last_stand.yaml').read_text())
         self.planting=PlantingManager(self.strategy,self.vision.ref)
         self.setup=False; self.setup_pending=None; self.selection_attempts=0
         self.selection_submitted=None
